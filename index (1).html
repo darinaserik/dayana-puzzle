@@ -1,0 +1,448 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Фотопазл</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <style>
+    :root {
+      --bg: #18181b;
+      --card: #27272a;
+      --text: #fafafa;
+      --muted: #a1a1aa;
+      --accent: #f59e0b;
+      --ok: #22c55e;
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      min-height: 100vh;
+      display: flex;
+      justify-content: center;
+    }
+    .wrap {
+      width: 100%;
+      max-width: 460px;
+      padding: 14px 14px 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .head {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 8px;
+    }
+    h1 {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 700;
+    }
+    .stats {
+      font-size: 14px;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+    .sub {
+      margin: 0;
+      font-size: 13px;
+      color: var(--muted);
+      line-height: 1.35;
+    }
+    .board-wrap {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 1024 / 819;
+      background: var(--card);
+      border-radius: 14px;
+      overflow: hidden;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+      touch-action: none;
+      user-select: none;
+    }
+    .hint-layer {
+      position: absolute;
+      inset: 0;
+      background-image: url("./cat_dog.jpg");
+      background-size: 100% 100%;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s ease;
+      z-index: 1;
+    }
+    .board-wrap.show-hint .hint-layer {
+      opacity: 0.32;
+    }
+    .board {
+      position: relative;
+      z-index: 2;
+      width: 100%;
+      height: 100%;
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      grid-template-rows: repeat(4, 1fr);
+      gap: 2px;
+      padding: 2px;
+    }
+    .board-wrap.show-hint .tile {
+      opacity: 0.84;
+    }
+    .tile {
+      position: relative;
+      border-radius: 6px;
+      background-image: url("./cat_dog.jpg");
+      background-repeat: no-repeat;
+      cursor: grab;
+      transition: transform 0.14s ease, outline-color 0.14s ease, opacity 0.14s ease;
+      outline: 2px solid transparent;
+      outline-offset: -2px;
+    }
+    .tile.selected {
+      outline: 3px solid var(--accent);
+      transform: scale(0.96);
+      z-index: 5;
+    }
+    .tile.over {
+      outline: 3px dashed #38bdf8;
+    }
+    .tile.dragging-origin {
+      opacity: 0.35;
+    }
+    .board-wrap.solved .board {
+      gap: 0;
+      padding: 0;
+    }
+    .board-wrap.solved .tile {
+      border-radius: 0;
+      outline: none;
+      opacity: 1 !important;
+      cursor: default;
+    }
+    .ghost {
+      position: fixed;
+      pointer-events: none;
+      z-index: 999;
+      border-radius: 8px;
+      background-image: url("./cat_dog.jpg");
+      background-repeat: no-repeat;
+      box-shadow: 0 14px 30px rgba(0, 0, 0, 0.5);
+      outline: 3px solid var(--accent);
+      transform: scale(1.04);
+    }
+    .win {
+      display: none;
+      padding: 12px 14px;
+      border-radius: 12px;
+      background: rgba(34, 197, 94, 0.16);
+      border: 1px solid rgba(34, 197, 94, 0.45);
+      font-size: 14px;
+      line-height: 1.4;
+    }
+    .win.show {
+      display: block;
+    }
+    .actions {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+    button {
+      appearance: none;
+      border: 0;
+      border-radius: 12px;
+      padding: 12px 10px;
+      font-size: 14px;
+      font-weight: 600;
+      background: var(--card);
+      color: var(--text);
+      cursor: pointer;
+    }
+    button.active {
+      background: var(--accent);
+      color: #18181b;
+    }
+    button.full {
+      grid-column: 1 / -1;
+    }
+    .err {
+      display: none;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: rgba(239, 68, 68, 0.18);
+      border: 1px solid rgba(239, 68, 68, 0.5);
+      font-size: 13px;
+    }
+    .err.show {
+      display: block;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="head">
+      <h1>Фотопазл</h1>
+      <div class="stats" id="stats">Ходы: 0</div>
+    </div>
+    <p class="sub">Перетащи фрагмент пальцем на другой — они поменяются местами. Можно и просто нажать два по очереди.</p>
+
+    <div class="err" id="errBox">Не загрузилась картинка <b>cat_dog.jpg</b>. Положи её рядом с <b>index.html</b>.</div>
+
+    <div class="board-wrap" id="boardWrap">
+      <div class="hint-layer"></div>
+      <div class="board" id="board"></div>
+    </div>
+
+    <div class="win" id="winBox">С днём рождения! Пазл собран.</div>
+
+    <div class="actions">
+      <button type="button" id="hintBtn">Подсказка</button>
+      <button type="button" id="restartBtn">Начать заново</button>
+      <button type="button" class="full" id="closeBtn">Закрыть</button>
+    </div>
+  </div>
+
+  <script>
+    const COLS = 3;
+    const ROWS = 4;
+    const TOTAL = COLS * ROWS;
+    const IMG_SRC = "./cat_dog.jpg";
+
+    const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
+    if (tg) {
+      tg.ready();
+      tg.expand();
+    }
+
+    const boardWrap = document.getElementById("boardWrap");
+    const board = document.getElementById("board");
+    const statsEl = document.getElementById("stats");
+    const winBox = document.getElementById("winBox");
+    const hintBtn = document.getElementById("hintBtn");
+    const restartBtn = document.getElementById("restartBtn");
+    const closeBtn = document.getElementById("closeBtn");
+    const errBox = document.getElementById("errBox");
+
+    let order = [];
+    let moves = 0;
+    let solved = false;
+    let selectedSlot = null;
+    let dragState = null;
+
+    const probe = new Image();
+    probe.onload = () => {
+      if (probe.naturalWidth > 0 && probe.naturalHeight > 0) {
+        boardWrap.style.aspectRatio = `${probe.naturalWidth} / ${probe.naturalHeight}`;
+      }
+    };
+    probe.onerror = () => errBox.classList.add("show");
+    probe.src = IMG_SRC;
+
+    function haptic(type) {
+      try {
+        if (tg && tg.HapticFeedback) {
+          if (type === "win") tg.HapticFeedback.notificationOccurred("success");
+          else tg.HapticFeedback.impactOccurred("light");
+        }
+      } catch (_) {}
+    }
+
+    function applyPieceBackground(el, pieceIdx) {
+      const col = pieceIdx % COLS;
+      const row = Math.floor(pieceIdx / COLS);
+      el.style.backgroundSize = `${COLS * 100}% ${ROWS * 100}%`;
+      el.style.backgroundPosition = `${(col / (COLS - 1)) * 100}% ${(row / (ROWS - 1)) * 100}%`;
+    }
+
+    function shuffled() {
+      const arr = Array.from({ length: TOTAL }, (_, i) => i);
+      do {
+        for (let i = arr.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          [arr[i], arr[j]] = [arr[j], arr[i]];
+        }
+      } while (arr.every((v, i) => v === i));
+      return arr;
+    }
+
+    function isSolved() {
+      return order.every((v, i) => v === i);
+    }
+
+    function swapSlots(a, b) {
+      if (solved || a === b || a < 0 || b < 0 || a >= TOTAL || b >= TOTAL) return;
+      [order[a], order[b]] = [order[b], order[a]];
+      moves += 1;
+      selectedSlot = null;
+
+      if (isSolved()) {
+        solved = true;
+        boardWrap.classList.remove("show-hint");
+        hintBtn.classList.remove("active");
+        haptic("win");
+      } else {
+        haptic("tap");
+      }
+      render();
+    }
+
+    function cleanupDrag() {
+      if (!dragState) return;
+      if (dragState.ghost && dragState.ghost.parentNode) {
+        dragState.ghost.parentNode.removeChild(dragState.ghost);
+      }
+      dragState = null;
+      render();
+    }
+
+    function slotAtPoint(x, y) {
+      const el = document.elementFromPoint(x, y);
+      const tile = el ? el.closest(".tile") : null;
+      if (!tile) return null;
+      const idx = Number(tile.dataset.slot);
+      return Number.isInteger(idx) ? idx : null;
+    }
+
+    function render() {
+      statsEl.textContent = `Ходы: ${moves}`;
+      boardWrap.classList.toggle("solved", solved);
+      winBox.classList.toggle("show", solved);
+      if (solved) {
+        winBox.textContent = `С днём рождения! Пазл собран за ${moves} ход(ов).`;
+      }
+
+      board.innerHTML = "";
+      order.forEach((pieceIdx, slotIdx) => {
+        const tile = document.createElement("div");
+        tile.className = "tile";
+        tile.dataset.slot = String(slotIdx);
+        applyPieceBackground(tile, pieceIdx);
+
+        if (selectedSlot === slotIdx) tile.classList.add("selected");
+        if (dragState && dragState.fromSlot === slotIdx && dragState.moved) {
+          tile.classList.add("dragging-origin");
+        }
+        if (dragState && dragState.overSlot === slotIdx && dragState.fromSlot !== slotIdx) {
+          tile.classList.add("over");
+        }
+
+        tile.addEventListener("pointerdown", (e) => {
+          if (solved || dragState) return;
+          const rect = tile.getBoundingClientRect();
+          dragState = {
+            pointerId: e.pointerId,
+            fromSlot: slotIdx,
+            pieceIdx,
+            startX: e.clientX,
+            startY: e.clientY,
+            offsetX: e.clientX - rect.left,
+            offsetY: e.clientY - rect.top,
+            width: rect.width,
+            height: rect.height,
+            moved: false,
+            overSlot: null,
+            ghost: null
+          };
+        });
+
+        board.appendChild(tile);
+      });
+    }
+
+    window.addEventListener("pointermove", (e) => {
+      if (!dragState || e.pointerId !== dragState.pointerId) return;
+      const dx = e.clientX - dragState.startX;
+      const dy = e.clientY - dragState.startY;
+
+      if (!dragState.moved && Math.hypot(dx, dy) > 8) {
+        dragState.moved = true;
+        selectedSlot = null;
+        const ghost = document.createElement("div");
+        ghost.className = "ghost";
+        ghost.style.width = `${dragState.width}px`;
+        ghost.style.height = `${dragState.height}px`;
+        applyPieceBackground(ghost, dragState.pieceIdx);
+        document.body.appendChild(ghost);
+        dragState.ghost = ghost;
+        render();
+      }
+
+      if (dragState.moved && dragState.ghost) {
+        dragState.ghost.style.left = `${e.clientX - dragState.offsetX}px`;
+        dragState.ghost.style.top = `${e.clientY - dragState.offsetY}px`;
+        const over = slotAtPoint(e.clientX, e.clientY);
+        if (over !== dragState.overSlot) {
+          dragState.overSlot = over;
+          document.querySelectorAll(".tile.over").forEach((n) => n.classList.remove("over"));
+          if (over !== null && over !== dragState.fromSlot) {
+            const target = board.querySelector(`.tile[data-slot="${over}"]`);
+            if (target) target.classList.add("over");
+          }
+        }
+      }
+    });
+
+    window.addEventListener("pointerup", (e) => {
+      if (!dragState || e.pointerId !== dragState.pointerId) return;
+      const state = dragState;
+      if (state.ghost && state.ghost.parentNode) {
+        state.ghost.parentNode.removeChild(state.ghost);
+      }
+      dragState = null;
+
+      if (state.moved) {
+        const dropSlot = slotAtPoint(e.clientX, e.clientY);
+        if (dropSlot !== null && dropSlot !== state.fromSlot) {
+          swapSlots(state.fromSlot, dropSlot);
+        } else {
+          render();
+        }
+        return;
+      }
+
+      if (selectedSlot === null) {
+        selectedSlot = state.fromSlot;
+        haptic("tap");
+        render();
+      } else if (selectedSlot === state.fromSlot) {
+        selectedSlot = null;
+        render();
+      } else {
+        swapSlots(selectedSlot, state.fromSlot);
+      }
+    });
+
+    window.addEventListener("pointercancel", cleanupDrag);
+
+    hintBtn.addEventListener("click", () => {
+      if (solved) return;
+      const next = !boardWrap.classList.contains("show-hint");
+      boardWrap.classList.toggle("show-hint", next);
+      hintBtn.classList.toggle("active", next);
+    });
+
+    function startNewGame() {
+      cleanupDrag();
+      order = shuffled();
+      moves = 0;
+      solved = false;
+      selectedSlot = null;
+      boardWrap.classList.remove("show-hint");
+      hintBtn.classList.remove("active");
+      render();
+    }
+
+    restartBtn.addEventListener("click", startNewGame);
+    closeBtn.addEventListener("click", () => {
+      if (tg) tg.close();
+    });
+
+    startNewGame();
+  </script>
+</body>
+</html>
